@@ -9,7 +9,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 public final class EventBus
 {
-    private record Handler(Object target, Method method, EventPriority priority, boolean receiveCanceled) {}
+    private record Handler(Object target, Method method, EventPriority priority, boolean receiveCanceled,
+                           Class<?> eventType, java.lang.invoke.MethodHandle handle) {}
 
     private static final List<Class<?>> REGISTERED_CLASSES = new ArrayList<>();
     private static final List<Handler> HANDLERS = new CopyOnWriteArrayList<>();
@@ -21,7 +22,7 @@ public final class EventBus
         for (Method method : collectMethods(eventClass))
         {
             if (java.lang.reflect.Modifier.isStatic(method.getModifiers()))
-            {   HANDLERS.add(new Handler(null, method, priority(method), receiveCanceled(method)));
+            {   addHandler(null, method);
             }
         }
         REGISTERED_CLASSES.add(eventClass);
@@ -34,9 +35,31 @@ public final class EventBus
         for (Method method : collectMethods(listener.getClass()))
         {
             if (!java.lang.reflect.Modifier.isStatic(method.getModifiers()))
-            {   HANDLERS.add(new Handler(listener, method, priority(method), receiveCanceled(method)));
+            {   addHandler(listener, method);
             }
         }
+    }
+
+    /**
+     * Registers a single handler, pre-computing everything that was previously resolved on every dispatch:
+     * the event parameter type ({@link Method#getParameterTypes()} clones its array on each call) and a
+     * {@link java.lang.invoke.MethodHandle} ({@link Method#invoke(Object, Object...)} allocates an argument
+     * array and performs an access check every time).
+     */
+    private static void addHandler(Object target, Method method)
+    {
+        Class<?>[] parameterTypes = method.getParameterTypes();
+        if (parameterTypes.length != 1) return;
+
+        java.lang.invoke.MethodHandle handle;
+        try
+        {   handle = java.lang.invoke.MethodHandles.lookup().unreflect(method);
+        }
+        catch (IllegalAccessException e)
+        {   throw new IllegalStateException("Event handler " + method + " is not accessible", e);
+        }
+
+        HANDLERS.add(new Handler(target, method, priority(method), receiveCanceled(method), parameterTypes[0], handle));
     }
 
     public static void unregister(Object listener)
@@ -200,21 +223,24 @@ public final class EventBus
     {
         if (HANDLERS.isEmpty()) return event;
 
-        for (Handler handler : new ArrayList<>(HANDLERS))
+        // CopyOnWriteArrayList iterates safely without a defensive copy (the old code allocated a new ArrayList per post)
+        for (Handler handler : HANDLERS)
         {
-            Class<?>[] parameterTypes = handler.method().getParameterTypes();
-            if (parameterTypes.length != 1 || !parameterTypes[0].isInstance(event)) continue;
+            // Pre-computed at registration; previously getParameterTypes() cloned an array for every handler on every post
+            if (!handler.eventType().isInstance(event)) continue;
 
             if (event instanceof Cancellable cancellable && cancellable.isCanceled() && !handler.receiveCanceled()) continue;
 
             try
-            {   handler.method().invoke(handler.target(), event);
+            {   if (handler.target() == null)
+                {   handler.handle().invoke(event);
+                }
+                else
+                {   handler.handle().invoke(handler.target(), event);
+                }
             }
-            catch (IllegalAccessException e)
-            {   throw new IllegalStateException("Event handler " + handler.method() + " is not accessible", e);
-            }
-            catch (InvocationTargetException e)
-            {   throw new IllegalStateException("Event handler " + handler.method() + " failed", e.getTargetException());
+            catch (Throwable e)
+            {   throw new IllegalStateException("Event handler " + handler.method() + " failed", e);
             }
 
             if (event instanceof Cancellable cancellable && cancellable.isCanceled()) break;

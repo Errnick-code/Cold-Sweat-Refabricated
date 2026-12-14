@@ -10,7 +10,7 @@ import net.minecraft.client.model.geom.PartPose;
 import net.minecraft.client.model.geom.builders.*;
 import net.minecraft.resources.Identifier;
 
-public class GoatLeggingsModel extends HumanoidModel<HumanoidRenderState>
+public class GoatLeggingsModel extends ColdSweatArmorModel
 {
     public static final ModelLayerLocation LAYER_LOCATION = new ModelLayerLocation(Identifier.fromNamespaceAndPath(ColdSweat.MOD_ID, "goat_pants"), "main");
 

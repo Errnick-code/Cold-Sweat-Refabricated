@@ -1,11 +1,10 @@
 package com.momosoftworks.coldsweat.api.temperature.modifier.compat;
 
-import com.mojang.datafixers.util.Pair;
 import com.momosoftworks.coldsweat.api.temperature.modifier.TempModifier;
 import com.momosoftworks.coldsweat.api.util.Temperature;
 import com.momosoftworks.coldsweat.config.ConfigSettings;
 import com.momosoftworks.coldsweat.data.codec.configuration.SeasonalTempData;
-import com.momosoftworks.coldsweat.util.math.CSMath;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.LivingEntity;
 import sereneseasons.api.season.ISeasonState;
 import sereneseasons.api.season.SeasonHelper;
@@ -23,39 +22,79 @@ public class SereneSeasonsTempModifier extends TempModifier
     @Override
     public Function<Double, Double> calculate(LivingEntity entity, Temperature.Trait trait)
     {
-        if (ModConfig.seasons.whitelistedDimensions.contains(entity.level().dimension().identifier().toString()))
-        {
-            ISeasonState season = SeasonHelper.getSeasonState(entity.level());
+        if (!ModConfig.seasons.whitelistedDimensions.contains(entity.level().dimension().identifier().toString()))
+            return temp -> temp;
 
-            SeasonalTempData springTemps = ConfigSettings.SPRING_TEMPS.get();
-            SeasonalTempData summerTemps = ConfigSettings.SUMMER_TEMPS.get();
-            SeasonalTempData autumnTemps = ConfigSettings.AUTUMN_TEMPS.get();
-            SeasonalTempData winterTemps = ConfigSettings.WINTER_TEMPS.get();
+        ISeasonState season = SeasonHelper.getSeasonState(entity.level());
+        double seasonal = seasonalOffset(season);
+        double variation = dailyVariation(entity, season);
 
-            Pair<Double, Double> startEndTemps = switch (season.getSubSeason())
-            {
-                case EARLY_AUTUMN -> Pair.of(autumnTemps.getStartTemp(),  autumnTemps.getMiddleTemp());
-                case MID_AUTUMN   -> Pair.of(autumnTemps.getMiddleTemp(), autumnTemps.getEndTemp());
-                case LATE_AUTUMN  -> Pair.of(autumnTemps.getEndTemp(),    winterTemps.getStartTemp());
+        return temp -> temp + seasonal + variation;
+    }
 
-                case EARLY_WINTER -> Pair.of(winterTemps.getStartTemp(),  winterTemps.getMiddleTemp());
-                case MID_WINTER   -> Pair.of(winterTemps.getMiddleTemp(), winterTemps.getEndTemp());
-                case LATE_WINTER  -> Pair.of(winterTemps.getEndTemp(),    springTemps.getStartTemp());
+    private static double seasonalOffset(ISeasonState season)
+    {
+        SeasonalTempData spring = ConfigSettings.SPRING_TEMPS.get();
+        SeasonalTempData summer = ConfigSettings.SUMMER_TEMPS.get();
+        SeasonalTempData autumn = ConfigSettings.AUTUMN_TEMPS.get();
+        SeasonalTempData winter = ConfigSettings.WINTER_TEMPS.get();
 
-                case EARLY_SPRING -> Pair.of(springTemps.getStartTemp(),  springTemps.getMiddleTemp());
-                case MID_SPRING   -> Pair.of(springTemps.getMiddleTemp(), springTemps.getEndTemp());
-                case LATE_SPRING  -> Pair.of(springTemps.getEndTemp(),    summerTemps.getStartTemp());
+        double[] points =
+                {
+                        (winter.getEndTemp() + spring.getStartTemp()) / 2,
+                        spring.getMiddleTemp(),
+                        (spring.getEndTemp() + summer.getStartTemp()) / 2,
+                        summer.getMiddleTemp(),
+                        (summer.getEndTemp() + autumn.getStartTemp()) / 2,
+                        autumn.getMiddleTemp(),
+                        (autumn.getEndTemp() + winter.getStartTemp()) / 2,
+                        winter.getMiddleTemp()
+                };
 
-                case EARLY_SUMMER -> Pair.of(summerTemps.getStartTemp(),  summerTemps.getMiddleTemp());
-                case MID_SUMMER   -> Pair.of(summerTemps.getMiddleTemp(), summerTemps.getEndTemp());
-                case LATE_SUMMER  -> Pair.of(summerTemps.getEndTemp(),    autumnTemps.getStartTemp());
-            };
-            double startValue = startEndTemps.getFirst();
-            double endValue = startEndTemps.getSecond();
+        double scaled = yearProgress(season) * points.length;
+        int index = Math.floorMod((int)Math.floor(scaled), points.length);
+        double partial = scaled - Math.floor(scaled);
+        partial = partial * partial * (3 - 2 * partial);
+        return Mth.lerp(partial, points[index], points[(index + 1) % points.length]);
+    }
 
-            return temp -> temp + (float) CSMath.blend(startValue, endValue, season.getDay() % (season.getSubSeasonDuration() / season.getDayDuration()), 0, 8);
-        }
+    private static double yearProgress(ISeasonState season)
+    {
+        int daysPerSubSeason = Math.max(1, season.getSubSeasonDuration() / Math.max(1, season.getDayDuration()));
+        double dayInSubSeason = Math.floorMod(season.getDay(), daysPerSubSeason);
+        double progress = (season.getSubSeason().ordinal() + dayInSubSeason / daysPerSubSeason) / 12.0;
+        return progress - Math.floor(progress);
+    }
 
-        return temp -> temp;
+    private static double dailyVariation(LivingEntity entity, ISeasonState season)
+    {
+        long dayTicks = Math.max(1, season.getDayDuration());
+        long clock = entity.level().getOverworldClockTime();
+        long day = Math.floorDiv(clock, dayTicks);
+        double fraction = (double)Math.floorMod(clock, dayTicks) / dayTicks;
+        int salt = entity.level().dimension().identifier().hashCode();
+
+        double slow = noise(day / 4.0 + fraction / 4.0, salt);
+        double fast = noise(day + fraction, salt + 1);
+        return slow * 0.10 + fast * 0.12;
+    }
+
+    private static double noise(double position, int salt)
+    {
+        long base = (long)Math.floor(position);
+        double partial = position - base;
+        partial = partial * partial * (3 - 2 * partial);
+        return Mth.lerp(partial, hash(base, salt), hash(base + 1, salt));
+    }
+
+    private static double hash(long value, int salt)
+    {
+        long x = value * 0x9E3779B97F4A7C15L + salt * 0xD1B54A32D192ED03L;
+        x ^= x >>> 30;
+        x *= 0xBF58476D1CE4E5B9L;
+        x ^= x >>> 27;
+        x *= 0x94D049BB133111EBL;
+        x ^= x >>> 31;
+        return (x >>> 11) * 0x1.0p-53 * 2.0 - 1.0;
     }
 }

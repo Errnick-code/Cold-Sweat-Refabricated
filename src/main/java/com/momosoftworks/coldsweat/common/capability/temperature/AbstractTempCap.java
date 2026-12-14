@@ -196,9 +196,28 @@ public class AbstractTempCap implements ITemperatureCap
     {   return attributes.computeIfAbsent(trait, t -> EntityTempManager.getAttribute(t, entity));
     }
 
-    private Set<AttributeModifier> getAttributeModifiers(AttributeInstance attribute, AttributeModifier.Operation operation)
+    /**
+     * Applies all vanilla attribute modifiers in a single pass over the attribute's modifier set.
+     * Previously this built three separate streams + sets per call (and copied the modifier set three times),
+     * which showed up as ~0.16% of the server thread in the profiler.
+     */
+    private double applyAttributeModifiers(AttributeInstance attribute, double base)
     {
-        return attribute.getModifiers().stream().filter(mod -> mod.operation() == operation).collect(Collectors.toSet());
+        double addValue = 0;
+        double addMultipliedBase = 0;
+        double multiplied = 1.0D;
+
+        for (AttributeModifier mod : attribute.getModifiers())
+        {
+            switch (mod.operation())
+            {
+                case ADD_VALUE            -> addValue += mod.amount();
+                case ADD_MULTIPLIED_BASE  -> addMultipliedBase += mod.amount();
+                case ADD_MULTIPLIED_TOTAL -> multiplied *= 1.0D + mod.amount();
+            }
+        }
+
+        return (base + addValue) * (1.0D + addMultipliedBase) * multiplied;
     }
 
     @Override
@@ -406,19 +425,7 @@ public class AbstractTempCap implements ITemperatureCap
             {   newValue = base;
             }
             else
-            {
-                for (AttributeModifier mod : this.getAttributeModifiers(attribute, AttributeModifier.Operation.ADD_VALUE))
-                {   base += mod.amount();
-                }
-                double value = base;
-                for (AttributeModifier mod : this.getAttributeModifiers(attribute, AttributeModifier.Operation.ADD_MULTIPLIED_BASE))
-                {   value += base * mod.amount();
-                }
-                for (AttributeModifier mod : this.getAttributeModifiers(attribute, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL))
-                {
-                        value *= 1.0D + mod.amount();
-                }
-                newValue = value;
+            {   newValue = this.applyAttributeModifiers(attribute, base);
             }
         }
         return newValue;

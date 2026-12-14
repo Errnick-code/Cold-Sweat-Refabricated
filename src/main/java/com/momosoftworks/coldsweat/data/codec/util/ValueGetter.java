@@ -210,7 +210,9 @@ public record ValueGetter<T>(Type type, String path, Function<Map<String, Object
             }
             CompoundTag nbt = getSourceNbt(source);
             if (nbt == null || nbt.isEmpty()) return Optional.empty();
-            return codec.decode(NbtOps.INSTANCE, findTag(varPath, nbt)).result().map(Pair::getFirst);
+            Tag tag = findTag(varPath, nbt);
+            if (tag == null) return Optional.empty();
+            return codec.decode(NbtOps.INSTANCE, tag).result().map(Pair::getFirst);
         });
     }
 

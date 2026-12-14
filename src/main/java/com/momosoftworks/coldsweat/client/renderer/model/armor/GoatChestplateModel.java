@@ -11,7 +11,7 @@ import net.minecraft.client.model.geom.PartPose;
 import net.minecraft.client.model.geom.builders.*;
 import net.minecraft.resources.Identifier;
 
-public class GoatChestplateModel extends HumanoidModel<HumanoidRenderState>
+public class GoatChestplateModel extends ColdSweatArmorModel
 {
     public static final ModelLayerLocation LAYER_LOCATION = new ModelLayerLocation(Identifier.fromNamespaceAndPath(ColdSweat.MOD_ID, "goat_parka"), "main");
 

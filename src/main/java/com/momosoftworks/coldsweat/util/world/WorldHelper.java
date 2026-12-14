@@ -74,6 +74,7 @@ public abstract class WorldHelper
     static Map<ResourceKey<Level>, DummyPlayer> DUMMY_PLAYERS = new HashMap<>();
     static Map<ResourceKey<Level>, DummyEntity> DUMMY_ENTITIES = new HashMap<>();
     static Map<ResourceKey<Level>, Map<BlockPos, TempSnapshot>> TEMPERATURE_CACHE = new HashMap<>();
+    static Map<ResourceKey<Level>, Map<BlockPos, TempSnapshot>> AMBIENT_TEMPERATURE_CACHE = new HashMap<>();
     static Map<ResourceKey<Level>, Map<BlockPos, InsulationSnapshot>> INSULATION_CACHE = new HashMap<>();
 
     private static final Map<BlockEntity, Pair<CompoundTag, Long>> BLOCK_ENTITY_DATA_CACHE = new HashMap<>();
@@ -83,6 +84,7 @@ public abstract class WorldHelper
     {   DUMMY_PLAYERS.clear();
         DUMMY_ENTITIES.clear();
         TEMPERATURE_CACHE.clear();
+        AMBIENT_TEMPERATURE_CACHE.clear();
         INSULATION_CACHE.clear();
     }
 
@@ -765,12 +767,25 @@ public abstract class WorldHelper
      * 2 = Force Update (always generate fresh value; the new value will be cached)<br>
      */
     public static double getRoughTemperatureAt(Level level, BlockPos pos, int flags)
+    {   return getRoughTemperatureAt(level, pos, flags, false);
+    }
+
+    /**
+     * Like {@link #getRoughTemperatureAt(Level, BlockPos, int)}, but optionally ignores the temperature
+     * contributed by nearby blocks ({@link BlockTempModifier}).
+     * <br>
+     * Water freeze/melt checks use this with {@code ignoreBlockTemps = true} so that a block (for example ice)
+     * cannot cool its own position below freezing and keep itself from melting. Without this, ice in a warm
+     * biome permanently clamps its own temperature to its "min temp" limit and never melts.
+     */
+    public static double getRoughTemperatureAt(Level level, BlockPos pos, int flags, boolean ignoreBlockTemps)
     {
         pos = sublevelToWorld(level, pos);
         boolean sensitive = (flags & 1) != 0;
         boolean forceUpdate = (flags & 2) != 0;
 
-        Map<BlockPos, TempSnapshot> snapshots = TEMPERATURE_CACHE.computeIfAbsent(level.dimension(), dim -> new HashMap<>());
+        Map<ResourceKey<Level>, Map<BlockPos, TempSnapshot>> cache = ignoreBlockTemps ? AMBIENT_TEMPERATURE_CACHE : TEMPERATURE_CACHE;
+        Map<BlockPos, TempSnapshot> snapshots = cache.computeIfAbsent(level.dimension(), dim -> new HashMap<>());
         int tickSpeedMultiplier = 1 + ((ServerLevel) level).getGameRules().get(GameRules.RANDOM_TICK_SPEED) / 20;
 
         BlockPos segment = new BlockPos((pos.getX() >> 3) << 3,
@@ -797,6 +812,9 @@ public abstract class WorldHelper
         dummy.setPos(CSMath.getCenterPos(pos));
         // Get modifiers
         List<TempModifier> modifiers = new ArrayList<>(Temperature.getModifiers(dummy, Temperature.Trait.WORLD));
+        if (ignoreBlockTemps)
+        {   modifiers.removeIf(mod -> mod instanceof BlockTempModifier);
+        }
 
         // Get insulation from hearths
         InsulationSnapshot maxCoolingHeating = getInsulationAt(level, pos, 2);
@@ -815,6 +833,14 @@ public abstract class WorldHelper
 
     public static double getRoughTemperatureAt(Level level, BlockPos pos)
     {   return getRoughTemperatureAt(level, pos, 0);
+    }
+
+    /**
+     * Ambient (air/water) temperature at a position, ignoring heat/cold emitted by nearby blocks.
+     * This is the value freeze/melt checks must use: a block must not be able to keep itself frozen.
+     */
+    public static double getRoughAmbientTemperatureAt(Level level, BlockPos pos)
+    {   return getRoughTemperatureAt(level, pos, 0, true);
     }
 
     /**
@@ -920,11 +946,12 @@ public abstract class WorldHelper
         && levelReader instanceof ServerLevel serverLevel)
         {
             if (surroundedByBlock(levelReader, pos, Blocks.ICE))
-            {   return true;
+            {   double waterTemp = getWaterTemperatureAt(serverLevel, pos);
+                return getRoughAmbientTemperatureAt(serverLevel, pos) + waterTemp <= 0;
             }
             java.util.function.Supplier<Boolean> freezingTemp = () ->
             {   double waterTemp = getWaterTemperatureAt(serverLevel, pos);
-                double temp = getRoughTemperatureAt(serverLevel, pos) + waterTemp;
+                double temp = getRoughAmbientTemperatureAt(serverLevel, pos) + waterTemp;
                 return temp <= 0;
             };
 
@@ -945,7 +972,7 @@ public abstract class WorldHelper
             {   return false;
             }
             double waterTemp = getWaterTemperatureAt(serverLevel, pos);
-            double temp = getRoughTemperatureAt(serverLevel, pos) + waterTemp;
+            double temp = getRoughAmbientTemperatureAt(serverLevel, pos) + waterTemp;
             return temp > 0f;
         }
         return false;

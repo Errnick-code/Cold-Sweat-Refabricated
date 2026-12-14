@@ -10,7 +10,7 @@ import net.minecraft.client.model.geom.PartPose;
 import net.minecraft.client.model.geom.builders.*;
 import net.minecraft.resources.Identifier;
 
-public class ChameleonBootsModel extends HumanoidModel<HumanoidRenderState>
+public class ChameleonBootsModel extends ColdSweatArmorModel
 {
 	public static final ModelLayerLocation LAYER_LOCATION = new ModelLayerLocation(Identifier.fromNamespaceAndPath(ColdSweat.MOD_ID, "chameleon_boots"), "main");
 

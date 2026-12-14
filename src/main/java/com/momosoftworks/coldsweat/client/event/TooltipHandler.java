@@ -82,7 +82,6 @@ public class TooltipHandler
     private static int HOVERED_ITEM_UPDATE_COOLDOWN = 0;
     private static ItemStack HOVERED_STACK = ItemStack.EMPTY;
     private static int HOVERED_SLOT = 0;
-    public static HashMap<UUID, RequirementCheck> HOVERED_STACK_PREDICATES = new HashMap<>();
     public static int FETCH_TIMEOUT = 0;
     public static List<Either<FormattedText, TooltipComponent>> LAST_TOOLTIP = new ArrayList<>();
     public static boolean SHOWING_TOOLTIP = false;
@@ -90,7 +89,10 @@ public class TooltipHandler
     private static final Supplier<LocalPlayer> PLAYER = () -> Minecraft.getInstance().player;
 
     public static <T extends ConfigData> RequirementCheck checkRequirement(T element)
-    {   return HOVERED_STACK_PREDICATES.getOrDefault(element.uuid(), RequirementCheck.UNKNOWN);
+    {
+        Boolean value = CSClientState.HOVERED_STACK_PREDICATES.get(element.uuid());
+        if (value == null) return RequirementCheck.UNKNOWN;
+        return value ? RequirementCheck.PASSED : RequirementCheck.FAILED;
     }
 
     public static boolean isShiftDown()
@@ -300,9 +302,6 @@ public class TooltipHandler
                 }
             }
         }
-        if (CSClientState.FETCHING_TOOLTIP && LAST_TOOLTIP.isEmpty())
-        {   event.setCanceled(true);
-        }
     }
 
     @SubscribeEvent
@@ -319,12 +318,6 @@ public class TooltipHandler
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void addCustomTooltips(RenderTooltipEvent.GatherComponents event)
     {
-        if (CSClientState.FETCHING_TOOLTIP && !LAST_TOOLTIP.isEmpty())
-        {
-            event.getTooltipElements().clear();
-            event.getTooltipElements().addAll(LAST_TOOLTIP);
-            return;
-        }
         ItemStack stack = event.getItemStack();
         if (stack.isEmpty()) return;
 

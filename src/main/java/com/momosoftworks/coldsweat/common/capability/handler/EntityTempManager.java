@@ -209,6 +209,17 @@ public class EntityTempManager
         }
 
         /**
+         * Avoids allocating a stream pipeline on every entity tick (was ~0.16% of the whole server thread).
+         */
+        private static boolean allModifiersEmpty(Map<Temperature.Trait, List<TempModifier>> modifiers)
+        {
+            for (List<TempModifier> list : modifiers.values())
+            {   if (!list.isEmpty()) return false;
+            }
+            return true;
+        }
+
+        /**
          * Tick TempModifiers and update temperature for living entities
          */
         @SubscribeEvent
@@ -220,7 +231,7 @@ public class EntityTempManager
             getTemperatureCap(entity).ifPresent(cap ->
             {
                 // Initialize default modifiers for entities that were loaded without a join event
-                if (isServer && cap.getModifiers().values().stream().allMatch(List::isEmpty))
+                if (isServer && allModifiersEmpty(cap.getModifiers()))
                 {   cap.setModifiers(gatherTempModifiers(entity));
                 }
 

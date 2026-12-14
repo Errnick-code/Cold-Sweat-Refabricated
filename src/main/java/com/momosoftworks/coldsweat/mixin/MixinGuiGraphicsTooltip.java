@@ -9,7 +9,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
-import net.minecraft.client.gui.screens.inventory.tooltip.ClientTextTooltip;
 import net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipComponent;
 import net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipPositioner;
 import net.minecraft.locale.Language;
@@ -103,7 +102,11 @@ public class MixinGuiGraphicsTooltip
         for (Either<FormattedText, TooltipComponent> element : elements)
         {
             ClientTooltipComponent component = element.map(
-                    text -> new ClientTextTooltip(Language.getInstance().getVisualOrder(text)),
+                    // Use Component#getVisualOrderText + ClientTooltipComponent.create, exactly like vanilla,
+                    // so other mods (AppleSkin etc.) can replace their own lines with custom components.
+                    text -> ClientTooltipComponent.create(text instanceof Component component1
+                                                          ? component1.getVisualOrderText()
+                                                          : Language.getInstance().getVisualOrder(text)),
                     tooltip ->
                     {
                         ClientTooltipComponent custom = RegisterClientTooltipComponentFactoriesEvent.create(tooltip);
